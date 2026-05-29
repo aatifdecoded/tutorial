@@ -1,0 +1,107 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Protected super admin UID
+    function isSuperAdmin() {
+      return request.auth != null && request.auth.uid == '1ffJTSdoNsgcQOxtmyHvFenJcNu2';
+    }
+    function isAdmin(){
+      return request.auth != null && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    function isStudent(){
+      return request.auth != null && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'student';
+    }
+
+    // users collection
+    match /users/{uid} {
+      allow create: if (
+        // students may create their own profile on first sign in
+        request.auth != null && request.auth.uid == uid && request.resource.data.role == 'student' && request.resource.data.email == request.auth.token.email && !request.resource.data.keys().hasAny(['createdBy'])
+      ) || isAdmin() || isSuperAdmin();
+
+      allow read: if request.auth != null && (
+        request.auth.uid == uid || isAdmin() || isSuperAdmin()
+      );
+
+      allow update: if request.auth != null && (
+        // cannot change super admin doc (protected)
+        !(uid == '1ffJTSdoNsgcQOxtmyHvFenJcNu2') && (
+          // admins can edit students only
+          (isAdmin() && get(/databases/$(database)/documents/users/$(uid)).data.role == 'student') ||
+          isSuperAdmin() ||
+          // users can update their own profile except protected fields
+          (request.auth.uid == uid && !request.resource.data.keys().hasAny(['role', 'createdBy', 'createdAt']))
+        )
+      );
+
+      allow delete: if request.auth != null && (
+        isSuperAdmin() || (isAdmin() && get(/databases/$(database)/documents/users/$(uid)).data.role == 'student')
+      ) && uid != '1ffJTSdoNsgcQOxtmyHvFenJcNu2';
+    }
+
+    // classes (admins/super can write, everyone can read)
+    match /classes/{classId} {
+      allow read: if true;
+      allow write: if isAdmin() || isSuperAdmin();
+    }
+
+    // videos
+    match /videos/{videoId} {
+      allow read: if (
+        // super admin or admin can read all
+        isAdmin() || isSuperAdmin() || (
+          // students only read if their class is included or 'all'
+          isStudent() && (
+            (resource.data.classTarget != null && resource.data.classTarget.hasAll([ 'all' ])) ||
+            (request.auth != null && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && resource.data.classTarget.contains(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.class))
+          )
+        )
+      );
+
+      allow create: if isAdmin() || isSuperAdmin();
+      allow update: if isAdmin() || isSuperAdmin();
+      allow delete: if isAdmin() || isSuperAdmin();
+    }
+
+    // announcements
+    match /announcements/{id} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin() || isSuperAdmin();
+    }
+
+    // doubts
+    match /doubts/{doubtId} {
+      allow create: if request.auth != null && isStudent();
+      allow read: if (
+        // admin or super can read all (except private?) admins can read private
+        isAdmin() || isSuperAdmin() ||
+        // students can read their own doubts
+        (isStudent() && resource.data.studentUid == request.auth.uid) ||
+        // students can read class doubts for same class and non-private
+        (isStudent() && resource.data.classId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.class && resource.data.isPrivate == false)
+      );
+      allow update: if (
+        // admins can append answers
+        (isAdmin() || isSuperAdmin()) ||
+        // student can update only their own doubt in limited way (not answers)
+        (isStudent() && resource.data.studentUid == request.auth.uid && !(request.resource.data.keys().hasAny(['answers'])))
+      );
+      allow delete: if isAdmin() || isSuperAdmin();
+    }
+
+    // progress: per-user watched
+    match /progress/{uid}/watched/{videoId} {
+      allow read: if request.auth != null && request.auth.uid == uid || isAdmin() || isSuperAdmin();
+      allow write: if request.auth != null && request.auth.uid == uid || isAdmin() || isSuperAdmin();
+    }
+
+    // bookmarks
+    match /bookmarks/{uid}/saved/{videoId} {
+      allow read, write: if request.auth != null && request.auth.uid == uid || isAdmin() || isSuperAdmin();
+    }
+
+    // generic fallback: deny
+    match /{document=**} { allow read, write: if false; }
+  }
+}

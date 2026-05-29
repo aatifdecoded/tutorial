@@ -1,0 +1,102 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Tutoring Login</title>
+  <meta name="description" content="Tutoring portal login page" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .glass { backdrop-filter: blur(12px); background: rgba(255,255,255,0.88); border: 1px solid rgba(148,163,184,0.32); }
+    .btn-anim { transition: transform .15s ease, box-shadow .15s ease; }
+    .btn-anim:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(16,185,129,0.16); }
+    .fade-in-up { animation: fadeInUp .5s ease both; }
+    @keyframes fadeInUp { from { opacity:0; transform: translateY(12px);} to { opacity:1; transform: translateY(0);} }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900 font-sans">
+  <div class="min-h-screen flex items-center justify-center p-4 sm:p-6">
+    <div class="w-full max-w-lg sm:max-w-xl glass rounded-3xl shadow-2xl p-6 sm:p-8">
+      <div class="text-center mb-8">
+        <h1 class="text-4xl font-extrabold text-emerald-700">Tutor Login</h1>
+        <p class="mt-3 text-slate-600">Secure portal access for students and admins.</p>
+      </div>
+      <div id="runtime-error-banner" class="hidden mb-4"></div>
+      <main id="app"></main>
+      <div id="toast" class="fixed right-6 bottom-6 hidden"></div>
+      <div id="modal" class="fixed inset-0 flex items-center justify-center p-4 hidden">
+        <div class="modal-content w-full max-w-md glass rounded-3xl p-6 shadow-xl"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    window.addEventListener('error', (e)=>{
+      const banner = document.getElementById('runtime-error-banner');
+      if(banner){ banner.className='mb-4 p-4 bg-red-50 border border-red-200 text-red-800 rounded'; banner.textContent = `Runtime error: ${e.message}`; banner.classList.remove('hidden'); }
+      console.error(e);
+    });
+
+    import { auth, ensureProfile, toast, showModal, closeModal, signOutUser, SUPER_ADMIN_UID } from './app.js';
+    import { signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/9.22.2/firebase-auth.js';
+
+    const appEl = document.getElementById('app');
+
+    function renderLogin(){
+      appEl.innerHTML = `
+        <form id="loginForm" class="space-y-5 fade-in-up">
+          <input id="email" required type="email" placeholder="Email" class="w-full p-4 rounded-3xl border border-slate-200 bg-white text-slate-900" />
+          <input id="password" required type="password" placeholder="Password" class="w-full p-4 rounded-3xl border border-slate-200 bg-white text-slate-900" />
+          <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <button class="btn-anim bg-emerald-600 hover:bg-emerald-700 text-white rounded-3xl px-6 py-3 font-semibold" type="submit">Sign in</button>
+            <a href="#" id="resetLink" class="text-sm text-emerald-700 hover:underline">Forgot password?</a>
+          </div>
+        </form>
+      `;
+
+      document.getElementById('loginForm').addEventListener('submit', async (e)=>{
+        e.preventDefault();
+        const email = document.getElementById('email').value.trim();
+        const password = document.getElementById('password').value.trim();
+        try{
+          await signInWithEmailAndPassword(auth, email, password);
+          toast('Signed in successfully');
+        }catch(err){
+          showModal(`<div class="p-4 rounded-3xl bg-white shadow-lg"><h3 class="text-xl font-bold text-slate-900">Sign-in failed</h3><p class="mt-3 text-slate-600">${err.message}</p><p class="mt-3 text-sm text-slate-500">Contact your institution if you do not have credentials.</p><div class="mt-5 text-right"><button id="closeM" class="btn-anim bg-emerald-600 text-white px-4 py-2 rounded-3xl">Close</button></div></div>`);
+          document.getElementById('closeM').addEventListener('click', closeModal);
+        }
+      });
+
+      document.getElementById('resetLink').addEventListener('click', async (e)=>{
+        e.preventDefault();
+        const email = document.getElementById('email').value.trim();
+        if(!email){ toast('Enter email to reset', 'error'); return; }
+        try{ await sendPasswordResetEmail(auth,email); toast('Password reset email sent'); }catch(err){ toast('Reset failed: '+err.message,'error'); }
+      });
+    }
+
+    onAuthStateChanged(auth, async (user)=>{
+      if(!user){ renderLogin(); return; }
+      let profile;
+      try{ profile = await ensureProfile(user); }catch(err){
+        showModal(`<div class="p-4 rounded-3xl bg-white shadow-lg"><h3 class="text-xl font-bold text-slate-900">Profile failed</h3><p class="mt-3 text-slate-600">${err.message}</p><div class="mt-5 text-right"><button id="logoutNow" class="btn-anim bg-emerald-600 text-white px-4 py-2 rounded-3xl">Sign out</button></div></div>`);
+        document.getElementById('logoutNow').addEventListener('click', async ()=>{ await signOutUser(); closeModal(); });
+        return;
+      }
+      if(profile.suspended){
+        showModal(`<div class="p-4 rounded-3xl bg-white shadow-lg"><h3 class="text-xl font-bold text-slate-900">Account suspended</h3><p class="mt-3 text-slate-600">Contact your admin to restore access.</p><div class="mt-5 text-right"><button id="logoutNow" class="btn-anim bg-emerald-600 text-white px-4 py-2 rounded-3xl">Sign out</button></div></div>`);
+        document.getElementById('logoutNow').addEventListener('click', async ()=>{ await signOutUser(); closeModal(); });
+        return;
+      }
+      const role = profile.role || 'student';
+      if(role === 'admin' || role === 'superadmin' || user.uid === SUPER_ADMIN_UID){
+        window.location.href = 'admin.html';
+      } else {
+        window.location.href = 'student.html';
+      }
+    });
+
+    renderLogin();
+  </script>
+</body>
+</html>
